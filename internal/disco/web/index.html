@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>乐园服务发现模拟 · PDP</title>
+<style>
+:root{--bg:#0f141b;--panel:#171f2a;--line:#263242;--fg:#dbe4ee;--dim:#8fa3b8;--ac:#4cc2ff;--ok:#46d18d;--warn:#ffb454;--bad:#ff6b6b;--pur:#b58cff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",monospace}
+header{display:flex;align-items:center;gap:16px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+h1{font-size:15px;margin:0}
+button{background:#223042;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 12px;cursor:pointer}
+button:hover{border-color:var(--ac)}
+.kpi{display:flex;gap:18px;flex-wrap:wrap;padding:12px 18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:130px}
+.card .v{font-size:20px;font-weight:600}
+.card .l{color:var(--dim);font-size:12px}
+.grid{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:14px;padding:0 18px 18px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.box h2{font-size:13px;margin:0;padding:9px 12px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+.box .body{max-height:420px;overflow:auto;padding:6px 10px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:4px 6px;border-bottom:1px solid #1e2835;text-align:left;white-space:nowrap}
+th{color:var(--dim);font-weight:500;position:sticky;top:0;background:var(--panel)}
+.tag{display:inline-block;padding:0 6px;border-radius:10px;font-size:11px;margin:1px}
+.s-speaker{background:#143b4d;color:#7dd8ff}.s-light{background:#3d2c16;color:#ffc278}
+.s-projector{background:#2c1f44;color:#c7a6ff}.s-kiosk{background:#14382a;color:#7ce8b4}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.on{background:var(--ok)}.off{background:var(--bad)}
+.bar{height:5px;border-radius:3px;background:#263242;overflow:hidden;min-width:70px}
+.bar i{display:block;height:100%;background:var(--ac)}
+.bar.warn i{background:var(--warn)}.bar.danger i{background:var(--bad)}
+.dim{color:var(--dim)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.wifi{color:var(--warn)}
+.logs{font-size:12px}.logs div{padding:2px 0;border-bottom:1px solid #1a2431}
+.full{grid-column:1/-1}
+input,select{background:#0d131b;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.pill{font-size:11px;padding:2px 8px;border-radius:10px;background:#223042;color:var(--dim)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎪 乐园局域网服务发现模拟 <span class="pill">PDP/JSON · 虚拟时钟</span></h1>
+  <span id="clock" class="dim"></span>
+  <button onclick="ctl('pause')">暂停</button>
+  <button onclick="ctl('resume')">继续</button>
+  <button onclick="ctl('step',500)">步进 0.5s</button>
+  <label>速度
+    <select onchange="ctl('speed',parseInt(this.value))">
+      <option value="50">0.5x</option><option value="100" selected>1x</option>
+      <option value="250">2.5x</option><option value="500">5x</option><option value="1000">10x</option>
+    </select>
+  </label>
+  <span id="status"></span>
+</header>
+
+<div class="kpi">
+  <div class="card"><div class="v" id="k-pkts">0</div><div class="l">全网报文总数</div></div>
+  <div class="card"><div class="v" id="k-bytes">0</div><div class="l">报文字节</div></div>
+  <div class="card"><div class="v" id="k-pps">0</div><div class="l">全网每秒报文</div></div>
+  <div class="card"><div class="v" id="k-dev">0</div><div class="l">在线设备 / 总数</div></div>
+  <div class="card"><div class="v" id="k-div">0</div><div class="l">视图差异段数</div></div>
+  <div class="card"><div class="v" id="k-divmax">0ms</div><div class="l">最长差异持续</div></div>
+  <div class="card"><div class="v" id="k-q">0</div><div class="l">查询方缓存记录</div></div>
+  <div class="card"><div class="v" id="k-px">0</div><div class="l">代理缓存记录</div></div>
+</div>
+
+<div class="grid">
+  <div class="box">
+    <h2>网段与设备（成员 / 每秒报文 PPS / 无线标记）</h2>
+    <div class="body" id="segments"></div>
+  </div>
+  <div class="box">
+    <h2>跨网段代理缓存（含剩余 TTL）</h2>
+    <div class="body" id="proxies"></div>
+  </div>
+  <div class="box">
+    <h2>查询方缓存与退避间隔</h2>
+    <div class="body" id="queriers"></div>
+  </div>
+  <div class="box full">
+    <h2>设备清单（名字冲突/改名/换地址/多网卡） <span class="dim">筛选 <input id="filter" oninput="render()" placeholder="dev001 / speaker / seg03"></span></h2>
+    <div class="body" id="devices" style="max-height:330px"></div>
+  </div>
+  <div class="box">
+    <h2>跨网段规则</h2><div class="body" id="rules"></div>
+  </div>
+  <div class="box">
+    <h2>事件时间线</h2><div class="body logs" id="logs" style="max-height:300px"></div>
+  </div>
+  <div class="box">
+    <h2>报文类型分布</h2><div class="body" id="types"></div>
+  </div>
+</div>
+
+<script>
+let S=null;
+const svcTag=r=>`<span class="tag s-${r.svc}">${r.svc}${r.sub?':'+r.sub:''}</span>`;
+const ttlBar=(ms,base)=>{const pct=Math.max(0,Math.min(100,ms/base*100));const cls=pct<25?'danger':pct<50?'warn':'';return `<div class="bar ${cls}" title="${ms}ms"><i style="width:${pct}%"></i></div>`};
+async function ctl(action,stepMs){await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,stepMs})});load()}
+async function load(){S=await (await fetch('/api/state')).json();render()}
+function render(){
+  if(!S)return;
+  document.getElementById('clock').textContent='虚拟时间 '+S.now+'（已运行 '+(S.elapsedMs/1000).toFixed(1)+'s）';
+  const online=S.devices.filter(d=>d.online).length;
+  document.getElementById('k-pkts').textContent=S.totalPackets.toLocaleString();
+  document.getElementById('k-bytes').textContent=(S.totalBytes/1024).toFixed(1)+' KB';
+  document.getElementById('k-pps').textContent=S.segments.reduce((a,s)=>a+s.pps,0).toFixed(0);
+  document.getElementById('k-dev').textContent=online+' / '+S.devices.length;
+  document.getElementById('k-div').textContent=S.divergence.episodes;
+  document.getElementById('k-divmax').textContent=S.divergence.maxEpisodeMs+'ms';
+  document.getElementById('k-q').textContent=S.queriers.reduce((a,q)=>a+q.cache.length,0);
+  document.getElementById('k-px').textContent=S.proxies.reduce((a,p)=>a+p.cache.length,0);
+  document.getElementById('status').innerHTML=S.divergence.diffSamples>0?
+    `<span class="warn">当前有 ${S.divergence.diffSamples} 个采样存在差异</span>`:'<span class="ok">视图与真实一致</span>';
+
+  document.getElementById('segments').innerHTML='<table><tr><th>网段</th><th>设备</th><th>查询方</th><th>PPS</th><th>累计报文</th><th>类型分布</th></tr>'+
+    S.segments.map(s=>`<tr><td>${s.wireless?'<span class="wifi">📶</span> ':''}${s.name}</td>
+      <td>${s.devices.length}</td><td>${s.queriers.join(',')||'-'}</td>
+      <td class="${s.pps>40?'bad':s.pps>20?'warn':''}">${s.pps.toFixed(0)}</td>
+      <td>${s.packets}</td><td class="dim">${Object.entries(s.byType).map(([k,v])=>k+':'+v).join(' ')}</td></tr>`).join('')+'</table>';
+
+  const baseTTL=7000;
+  document.getElementById('proxies').innerHTML=S.proxies.filter(p=>p.cache.length).map(p=>
+    `<div style="margin:6px 0"><b>${p.seg}</b> <span class="dim">转发 ${p.fwdCount} · 撤销 ${p.byeCount} · 应答 ${p.queryAns}</span>
+     <table><tr><th>记录</th><th>服务</th><th>地址</th><th>版本</th><th>剩余TTL</th></tr>`+
+     p.cache.map(c=>`<tr><td>${c.rec.inst}<br><span class="dim">${c.rec.dev}</span></td><td>${svcTag(c.rec)}</td>
+       <td>${c.rec.addr}:${c.rec.port}</td><td>v${c.rec.ver}</td><td>${ttlBar(c.ttlMs,baseTTL)} ${c.ttlMs}ms</td></tr>`).join('')+
+     '</table></div>').join('')||'<div class="dim">代理缓存为空</div>';
+
+  document.getElementById('queriers').innerHTML=S.queriers.map(q=>
+    `<div style="margin:6px 0"><b>${q.id}</b> @${q.seg} <span class="pill">轮询 ${q.intervalMs}ms</span>
+     <span class="dim">查询 ${q.queries.join(', ')} · 共 ${q.polls} 次</span>
+     <table><tr><th>实例</th><th>服务</th><th>地址</th><th>版本</th><th>剩余TTL</th></tr>`+
+     q.cache.map(c=>`<tr><td>${c.rec.inst}</td><td>${svcTag(c.rec)}</td><td>${c.rec.addr}:${c.rec.port}</td>
+       <td>v${c.rec.ver}</td><td>${ttlBar(c.ttlMs,6000)} ${c.ttlMs}ms</td></tr>`).join('')+
+     '</table></div>').join('');
+
+  const f=(document.getElementById('filter').value||'').toLowerCase();
+  document.getElementById('devices').innerHTML='<table><tr><th>设备</th><th>当前名</th><th>状态</th><th>网卡（网段/地址）</th><th>服务</th><th>冲突</th><th>改名</th><th>换址</th></tr>'+
+    S.devices.filter(d=>!f||JSON.stringify(d).toLowerCase().includes(f)).map(d=>
+      `<tr><td>${d.id}</td><td>${d.name}${d.name!==d.wantName?' <span class="warn">↪</span>':''} <span class="dim">v${d.ver}</span></td>
+       <td><span class="dot ${d.online?'on':'off'}"></span>${d.online?'在线':'离线'}</td>
+       <td>${d.links.map(l=>`${l.seg}=${l.addr}:${l.port}`).join('<br>')}</td>
+       <td>${d.services.map(x=>`<span class="tag s-${x.split(':')[0]}">${x}</span>`).join('')}</td>
+       <td class="${d.conflicts?'warn':''}">${d.conflicts}</td><td>${d.renames}</td><td>${d.addrChanges}</td></tr>`).join('')+'</table>';
+
+  document.getElementById('rules').innerHTML='<table><tr><th>源网段</th><th>目标</th><th>服务</th><th>子类型</th></tr>'+
+    S.rules.map(r=>`<tr><td>${r.src}</td><td>${r.dst==='*'?'<span class="warn">所有网段 *</span>':r.dst}</td>
+      <td><span class="tag s-${r.svc}">${r.svc}</span></td><td>${r.sub||'<span class="dim">任意</span>'}</td></tr>`).join('')+'</table>';
+
+  document.getElementById('logs').innerHTML=S.logs.slice().reverse().map(l=>
+    `<div><span class="dim">${l.time.slice(11)}</span> <b>${l.dev}</b> ${l.msg}</div>`).join('');
+
+  document.getElementById('types').innerHTML='<table><tr><th>类型</th><th>数量</th></tr>'+
+    Object.entries(S.byType).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('')+'</table>';
+}
+load();setInterval(load,1000);
+</script>
+</body>
+</html>
